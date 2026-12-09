@@ -231,5 +231,116 @@ def seed_professor_eds(clear=True):
     return res
 
 
+def seed_eds_sem_conflitos(clear=True):
+    """
+    Mock sem conflitos: 3 turmas de EDS, cada uma com 5 disciplinas
+    de 4 aulas semanais (5 x 4 = 20 = 4 slots x 5 dias). Cada disciplina
+    tem um professor exclusivo e todos os professores estão livres a
+    semana inteira, então nunca há choque de professor ou bloqueio.
+    """
+    print("Iniciando carga do mock EDS sem conflitos (5 disciplinas por turma)...")
+
+    if clear:
+        print("Limpando dados anteriores...")
+        TimetableSlotAssignment.objects.all().delete()
+        TimetableSchedule.objects.all().delete()
+        CurriculumRequirement.objects.all().delete()
+        SchoolClass.objects.all().delete()
+        TeacherAvailability.objects.all().delete()
+        Teacher.objects.all().delete()
+        Subject.objects.all().delete()
+        TimeSlot.objects.all().delete()
+        Shift.objects.all().delete()
+
+    shift = Shift.objects.create(
+        name="Matutino EDS", start_time="08:10:00", end_time="11:50:00", is_active=True
+    )
+    slots_info = [
+        (1, "1º Período", "08:10:00", "09:00:00"),
+        (2, "2º Período", "09:00:00", "09:50:00"),
+        (3, "3º Período", "10:10:00", "11:00:00"),
+        (4, "4º Período", "11:00:00", "11:50:00"),
+    ]
+    slots = [
+        TimeSlot.objects.create(
+            shift=shift, order=o, name=n, start_time=st, end_time=et,
+            duration_minutes=50, is_break=False, allow_double_lesson=True
+        )
+        for o, n, st, et in slots_info
+    ]
+    print(f"[OK] Turno '{shift.name}' e {len(slots)} slots cadastrados.")
+
+    # (turma, grade_level, [(disciplina, sigla, cor, professor, email, cor_prof)])
+    dados = [
+        ("Segundo período de EDS", "2º Período - Engenharia de Software", [
+            ("Algebra Linear", "ALG", "#3B82F6", "João", "joao.eds@ugb.edu.br", "#1D4ED8"),
+            ("Física Experimental", "FIS", "#F43F5E", "Maria", "maria.eds@ugb.edu.br", "#BE123C"),
+            ("Inglês", "ING", "#06B6D4", "Iná", "ina.eds@ugb.edu.br", "#6D28D9"),
+            ("Linguagem de Programação I", "LPI", "#10B981", "Diana", "diana.eds@ugb.edu.br", "#0F766E"),
+            ("Probabilidade e Estatística", "PEST", "#F59E0B", "Ana", "ana.eds@ugb.edu.br", "#B45309"),
+        ]),
+        ("Quarto período de EDS", "4º Período - Engenharia de Software", [
+            ("Complexidade de Algoritmos", "CALG", "#EC4899", "Sebastião", "sebastiao.eds@ugb.edu.br", "#4338CA"),
+            ("Desenvolvimento de Software - WEB", "DWEB", "#14B8A6", "Mara", "mara.eds@ugb.edu.br", "#15803D"),
+            ("Engenharia de Requisitos", "EREQ", "#D97706", "Carolina", "carolina.eds@ugb.edu.br", "#DB2777"),
+            ("Gerenciamento de Banco de Dados", "GBD", "#F97316", "Lucas", "lucas.eds@ugb.edu.br", "#0891B2"),
+            ("Sistemas Operacionais", "SOP", "#7C3AED", "Antônio João", "antonio.eds@ugb.edu.br", "#EA580C"),
+        ]),
+        ("Sexto período de EDS", "6º Período - Engenharia de Software", [
+            ("Arquitetura de Microserviços", "AMIC", "#4338CA", "Paulo", "paulo.eds@ugb.edu.br", "#9333EA"),
+            ("Elaboração de Projeto Final", "EPF", "#BE123C", "Renata", "renata.eds@ugb.edu.br", "#C2410C"),
+            ("Gerenciamento de Projetos", "GPRJ", "#1D4ED8", "Felipe", "felipe.eds@ugb.edu.br", "#0369A1"),
+            ("Melhores Práticas de Devops", "DVOP", "#0F766E", "Beatriz", "beatriz.eds@ugb.edu.br", "#BE185D"),
+            ("Teste e Manutenção de Software", "TMS", "#DB2777", "Ricardo", "ricardo.eds@ugb.edu.br", "#4D7C0F"),
+        ]),
+    ]
+
+    n_prof = n_disc = 0
+    for turma_nome, grade, disciplinas in dados:
+        turma = SchoolClass.objects.create(
+            name=turma_nome, grade_level=grade, shift=shift, student_count=35
+        )
+        for d_nome, sigla, d_cor, p_nome, email, p_cor in disciplinas:
+            prof = Teacher.objects.create(
+                name=p_nome, email=email, avatar_initials=p_nome[:2].upper(),
+                color=p_cor, max_weekly_hours=20, max_daily_hours=4,
+                allow_double_lessons=True, is_active=True
+            )
+            TeacherAvailability.objects.bulk_create([
+                TeacherAvailability(teacher=prof, day_of_week=d, time_slot=s, status='FREE')
+                for d in range(5) for s in slots
+            ])
+            disc = Subject.objects.create(name=d_nome, code=sigla, color=d_cor, requires_lab=False)
+            disc.teachers.add(prof)
+            CurriculumRequirement.objects.create(
+                school_class=turma, subject=disc, teacher=prof,
+                weekly_lessons=4, double_lessons_allowed=True
+            )
+            n_prof += 1
+            n_disc += 1
+    print(f"[OK] 3 turmas, {n_prof} professores e {n_disc} disciplinas (5 por turma) cadastrados.")
+
+    constraints = [
+        {'name': 'Sem choque de professor', 'key': 'teacher_clash', 'is_hard': True, 'weight': 100, 'description': 'Inviolável: 1 professor em apenas 1 turma simultânea'},
+        {'name': 'Indisponibilidade do docente', 'key': 'teacher_blocked', 'is_hard': True, 'weight': 100, 'description': 'Respeitar dias bloqueados pelo professor'},
+        {'name': 'Minimizar janelas vagas', 'key': 'min_gap_weight', 'is_hard': False, 'weight': 85, 'description': 'Penaliza horários ociosos entre aulas do docente'},
+        {'name': 'Agrupamento de aulas geminadas', 'key': 'double_lesson_weight', 'is_hard': False, 'weight': 90, 'description': 'Favorece blocos contínuos de 2 aulas'},
+        {'name': 'Distribuição homogênea semanal', 'key': 'daily_balance_weight', 'is_hard': False, 'weight': 70, 'description': 'Equilibra matérias durante a semana'},
+        {'name': 'Concentração de dias de trabalho', 'key': 'day_concentration_weight', 'is_hard': False, 'weight': 60, 'description': 'Reduz dias de deslocamento do docente'},
+    ]
+    for c in constraints:
+        ConstraintConfig.objects.update_or_create(key=c['key'], defaults=c)
+
+    print("\nExecutando o motor de otimização (Simulated Annealing)...")
+    solver = TimetablingSolver(schedule_name="Grade EDS Sem Conflitos 2026.1", semester="1º Semestre 2026")
+    res = solver.solve()
+    print("[SUCESSO] Grade gerada!")
+    print(f"  - Viabilidade: {res.get('viability_score')}%")
+    print(f"  - Conflitos Rígidos: {res.get('hard_violations')}")
+    print(f"  - Penalidades Suaves: {res.get('soft_penalties')}")
+    print(f"  - Total de Aulas Alocadas: {res.get('total_assignments')}")
+    return res
+
+
 if __name__ == '__main__':
     seed_professor_eds()
