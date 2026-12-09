@@ -1,6 +1,6 @@
 import sys
 from django.core.management.base import BaseCommand
-from core.seeds import seed_professor_eds
+from core.seeds import seed_professor_eds, seed_eds_sem_conflitos
 from core.models import (
     Shift, TimeSlot, Subject, Teacher, TeacherAvailability,
     SchoolClass, CurriculumRequirement, ConstraintConfig,
@@ -16,7 +16,7 @@ class Command(BaseCommand):
             '--scenario',
             type=str,
             default='eds',
-            choices=['eds', 'medio'],
+            choices=['eds', 'eds5', 'medio'],
             help="Cenário de seed: 'eds' (Oficial do Professor - Graduação EDS) ou 'medio' (Ensino Médio)",
         )
         parser.add_argument(
@@ -33,6 +33,11 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         scenario = options.get('scenario', 'eds')
+
+        if scenario == 'eds5':
+            seed_eds_sem_conflitos(clear=options.get('clear', True))
+            self.stdout.write(self.style.SUCCESS("\n[SUCESSO] Mock EDS sem conflitos populado!"))
+            return
 
         if scenario == 'eds':
             self.stdout.write(self.style.NOTICE("Executando seed oficial do professor: Graduação em Engenharia de Software (EDS)..."))
